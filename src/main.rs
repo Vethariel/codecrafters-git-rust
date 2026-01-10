@@ -1,10 +1,17 @@
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
+use is_executable::IsExecutable;
 use sha1::{Digest, Sha1};
 use std::env;
 use std::fs;
 use std::io::prelude::*;
+
+struct TreeStruct {
+    name: String,
+    mode: Vec<u8>,
+    hash: Vec<u8>,
+}
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -25,23 +32,8 @@ fn main() {
         let file: &str = &args[args.len() - 1];
         let is_writed: bool = args[2] == "-w";
 
-        let content = fs::read_to_string(file).unwrap();
-        let size = fs::metadata(file).unwrap().len();
-        let blob_content = format!("blob {}{}{}", size, '\0', &content);
-
-        let mut hasher = Sha1::new();
-        hasher.update(&blob_content);
-        let result = hasher.finalize();
-        let hex_string = format!("{:x}", result);
-
-        if is_writed {
-            let dir = format!(".git/objects/{}", &hex_string[..2]);
-            fs::create_dir(&dir).unwrap();
-            let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-            encoder.write_all(&blob_content.as_bytes()).unwrap();
-            let compressed_bytes = encoder.finish().unwrap();
-            fs::write(format!("{}/{}", &dir, &hex_string[2..]), compressed_bytes).unwrap();
-        }
+        let content = fs::read(file).unwrap();
+        let hex_string = create_hash_object(String::from("blob"), content, is_writed);
 
         println!("{}", hex_string);
     } else if args[1] == "ls-tree" {
@@ -61,7 +53,7 @@ fn main() {
                     let text = String::from_utf8(name_bytes.clone()).unwrap();
                     println!("{}", text.split_whitespace().nth(1).unwrap());
                     name_bytes.clear();
-                    bytes_counter+=1;
+                    bytes_counter += 1;
                 } else if bytes_counter == 0 {
                     name_bytes.push(*part);
                 } else if bytes_counter == 21 {
@@ -71,6 +63,12 @@ fn main() {
                 }
             }
         }
+    } else if args[1] == "write-tree" {
+        let mut tree_object = Vec::new();
+        create_tree_struct(&mut tree_object, ".");
+
+        let tree_hash = create_hash_object(String::from("tree"), tree_object, true);
+        println!("{}", tree_hash);
     } else {
         println!("unknown command: {}", args[1])
     }
@@ -84,4 +82,78 @@ fn read_decoded_file(hash: &str) -> Vec<u8> {
     let mut content = Vec::new();
     decoder.read_to_end(&mut content).unwrap();
     content
+}
+
+fn create_hash_object(content_type: String, content: Vec<u8>, is_writed: bool) -> String {
+    let size = content.len();
+    let header = format!("{} {}{}", content_type, size, '\0');
+    let mut blob_content = header.into_bytes();
+    blob_content.extend(&content);
+
+    let mut hasher = Sha1::new();
+    hasher.update(&blob_content);
+    let result = hasher.finalize();
+    let hex_string = format!("{:x}", result);
+
+    if is_writed {
+        let dir = format!(".git/objects/{}", &hex_string[..2]);
+        fs::create_dir_all(&dir).unwrap();
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&blob_content).unwrap();
+        let compressed_bytes = encoder.finish().unwrap();
+        fs::write(format!("{}/{}", &dir, &hex_string[2..]), compressed_bytes).unwrap();
+    }
+    hex_string
+}
+
+fn create_tree_struct(tree_object: &mut Vec<u8>, path: &str) {
+    let mut tree_struct: Vec<TreeStruct> = Vec::new();
+    for entry in fs::read_dir(path).unwrap() {
+        let entry = entry.unwrap();
+        let entry_path = entry.path();
+        let mode: &str;
+        let hash: String;
+        if entry_path.is_dir() {
+            if entry.file_name() == ".git"{
+                continue;
+            }
+            let mut tree_object_recurs = Vec::new();
+            create_tree_struct(&mut tree_object_recurs, entry_path.to_str().unwrap());
+            hash = create_hash_object(String::from("tree"), tree_object_recurs, true);
+            mode = "40000";
+        } else {
+            if entry_path.is_executable() {
+                mode = "100755";
+            } else {
+                mode = "100644";
+            }
+            let content = fs::read(&entry_path).unwrap();
+            hash = create_hash_object(String::from("blob"), content, true);
+        }
+
+        tree_struct.push(TreeStruct {
+            name: entry_path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            mode: mode.as_bytes().to_vec(),
+            hash: decode_hex(&hash).unwrap(),
+        });
+    }
+    tree_struct.sort_by(|a,b| a.name.cmp(&b.name));
+    for tree_element in tree_struct{
+        tree_object.extend(tree_element.mode);
+        tree_object.push(b' ');
+        tree_object.extend(tree_element.name.as_bytes());
+        tree_object.push(b'\0');
+        tree_object.extend(tree_element.hash);
+    }
+}
+
+fn decode_hex(s: &str) -> Result<Vec<u8>, std::num::ParseIntError> {
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16))
+        .collect()
 }
