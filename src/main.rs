@@ -69,6 +69,16 @@ fn main() {
 
         let tree_hash = create_hash_object(String::from("tree"), tree_object, true);
         println!("{}", tree_hash);
+    } else if args[1] == "commit-tree" {
+        let mut commit_object = Vec::new();
+        let mut parents = String::new();
+        if args[3] == "-p" {
+            parents = format!("parent {}\n",args[4]);
+        }
+        commit_object.extend(format!("tree {}\n{}author John Doe <john@example.com> 1234567890 +0000\ncommitter John Doe <john@example.com> 1234567890 +0000\n\n{}\n",args[2],parents,args[&args.len()-1]).as_bytes());
+        let commit_hash = create_hash_object(String::from("commit"), commit_object, true);
+        println!("{}", commit_hash);
+
     } else {
         println!("unknown command: {}", args[1])
     }
