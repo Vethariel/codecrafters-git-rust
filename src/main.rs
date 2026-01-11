@@ -104,7 +104,7 @@ fn main() {
 
         let full = format!("{}/git-upload-pack", base_url.trim_end_matches('/'));
 
-        let caps = "side-band-64k thin-pack ofs-delta";
+        let caps = "side-band-64k thin-pack";
         let want_line = format!("want {} {}\n", hash, caps);
 
         let mut body = String::new();
