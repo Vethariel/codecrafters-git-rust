@@ -12,3 +12,4 @@ flate2 = "1.0.34"                                # compression
 thiserror = "1.0.38"                             # error handling
 sha1 = "0.10"
 is_executable = "1.0.5"
+reqwest = { version = "0.13.1", features = ["blocking"] }
